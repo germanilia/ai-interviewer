@@ -30,12 +30,18 @@ class CognitoService:
     def _init_client(self):
         """Initialize the Cognito client"""
         try:
-            session = boto3.Session(
-                aws_access_key_id=self.aws_config["access_key_id"] or None,
-                aws_secret_access_key=self.aws_config["secret_access_key"] or None,
-                region_name=self.config["region"]
-            )
-            
+            # Create session - use EC2 instance role if no explicit credentials
+            if self.aws_config["access_key_id"] and self.aws_config["secret_access_key"]:
+                # Use explicit credentials
+                session = boto3.Session(
+                    aws_access_key_id=self.aws_config["access_key_id"],
+                    aws_secret_access_key=self.aws_config["secret_access_key"],
+                    region_name=self.config["region"]
+                )
+            else:
+                # Use EC2 instance role (default credential chain)
+                session = boto3.Session(region_name=self.config["region"])
+
             # Use LocalStack endpoint if enabled
             if self.is_localstack and self.config["endpoint_url"]:
                 self.client = session.client(
@@ -45,7 +51,7 @@ class CognitoService:
                 logger.info("Initialized Cognito client with LocalStack endpoint")
             else:
                 self.client = session.client("cognito-idp")
-                logger.info("Initialized Cognito client with AWS endpoint")
+                logger.info("Initialized Cognito client with AWS endpoint (using EC2 role)" if not self.aws_config["access_key_id"] else "Initialized Cognito client with AWS endpoint (using explicit credentials)")
                 
         except Exception as e:
             logger.error(f"Failed to initialize Cognito client: {e}")

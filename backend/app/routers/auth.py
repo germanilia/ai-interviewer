@@ -7,7 +7,7 @@ from app.dependencies import get_db, get_current_active_user, get_user_service
 from app.schemas.auth import (
     SignUpRequest, SignUpResponse, ConfirmSignUpRequest, ConfirmSignUpResponse,
     SignInRequest, SignInResponse, RefreshTokenRequest, RefreshTokenResponse,
-    UserInfo, MessageResponse
+    UserInfo, MessageResponse, RegistrationStatusResponse
 )
 from app.schemas.user import UserResponse, UserUpdate
 from app.core.service_factory import get_cognito_service
@@ -21,6 +21,35 @@ logger = get_logger(__name__)
 auth_router = APIRouter()
 
 
+@auth_router.get("/registration-status", response_model=RegistrationStatusResponse)
+async def get_registration_status(db: Session = Depends(get_db)):
+    """
+    Check if user registration is currently allowed.
+    Registration is only allowed if no users exist (first user becomes admin).
+    """
+    try:
+        from app.models.user import User
+        user_count = db.query(User).count()
+        registration_allowed = user_count == 0
+
+        if registration_allowed:
+            message = "Registration is open. The first user will become an administrator."
+        else:
+            message = "Registration is closed. Only the first user can register."
+
+        return RegistrationStatusResponse(
+            registration_allowed=registration_allowed,
+            message=message,
+            user_count=user_count
+        )
+    except Exception as e:
+        logger.error(f"Failed to check registration status: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to check registration status"
+        )
+
+
 @auth_router.post("/signup", response_model=SignUpResponse)
 async def sign_up(
     request: SignUpRequest,
@@ -28,7 +57,8 @@ async def sign_up(
     user_service: UserService = Depends(get_user_service)
 ):
     """
-    Register a new user with Cognito and create user record in database.
+    Register a new user and create user record in database.
+    Uses local authentication or Cognito based on configuration.
     """
     try:
         # Validate and normalize email
@@ -48,35 +78,43 @@ async def sign_up(
                 detail="Email already registered"
             )
 
-        # Sign up user with Cognito
-        cognito_service = get_cognito_service()
-        cognito_response = await cognito_service.sign_up(
+        # Sign up user with authentication service (local or Cognito)
+        auth_service = get_cognito_service()  # This now returns local auth service if configured
+        auth_response = await auth_service.sign_up(
             email=normalized_email,
             password=request.password,
             full_name=request.full_name or ""
         )
 
-        # Create user record in database
-        user_service.create_user_from_params(
-            db=db,
-            username=normalized_email,  # Use email as username
-            email=normalized_email,
-            full_name=request.full_name,
-            cognito_sub=cognito_response["user_sub"]
-        )
+        # For local auth, user is already created in database
+        # For Cognito, we need to create user record
+        from app.core.config_service import config_service
+        if not config_service.use_local_auth():
+            user_service.create_user_from_params(
+                db=db,
+                username=normalized_email,  # Use email as username
+                email=normalized_email,
+                full_name=request.full_name,
+                cognito_sub=auth_response["user_sub"]
+            )
 
         logger.info(f"User {normalized_email} signed up successfully")
 
-        # Determine the message based on whether user is confirmed
-        if cognito_response["user_confirmed"]:
-            message = "User registered and confirmed successfully. You can now sign in."
+        # Determine the message based on response
+        message = "User registered successfully"
+        if auth_response.get("is_first_user"):
+            message += " as administrator"
+        if auth_response["user_confirmed"]:
+            message += ". You can now sign in."
         else:
-            message = "User registered successfully. Please check your email for confirmation code."
+            message += ". Please check your email for confirmation code."
 
         return SignUpResponse(
             message=message,
-            user_sub=cognito_response["user_sub"],
-            user_confirmed=cognito_response["user_confirmed"]
+            user_sub=auth_response["user_sub"],
+            user_confirmed=auth_response["user_confirmed"],
+            role=auth_response.get("role", "user"),
+            is_first_user=auth_response.get("is_first_user", False)
         )
 
     except HTTPException:
@@ -135,36 +173,49 @@ async def sign_in(
 ):
     """
     Sign in user and return access tokens.
+    Uses local authentication or Cognito based on configuration.
     """
     try:
-        # Authenticate with Cognito
-        cognito_service = get_cognito_service()
-        tokens = await cognito_service.sign_in(
+        # Authenticate with authentication service (local or Cognito)
+        auth_service = get_cognito_service()  # This now returns local auth service if configured
+        tokens = await auth_service.sign_in(
             email=request.email,
             password=request.password
         )
 
-        # Get user info from Cognito
-        user_info = await cognito_service.get_user_info(tokens["access_token"])
-
-        # Get or update user in database
-        user = user_service.get_user_by_cognito_sub(db, user_info["user_sub"])
-        if not user:
-            # User might exist with email but no cognito_sub
+        # For local auth, get user from database directly
+        # For Cognito, get user info from service and sync with database
+        from app.core.config_service import config_service
+        if config_service.use_local_auth():
+            # Local auth: get user directly from database
             user = user_service.get_user_by_email(db, request.email)
-            if user:
-                # Update user with cognito_sub
-                user_update = UserUpdate(cognito_sub=user_info["user_sub"])
-                user = user_service.update_user(db, user.id, user_update)
-            else:
-                # Create new user record
-                user = user_service.create_user_from_params(
-                    db=db,
-                    username=request.email,  # Use email as username
-                    email=user_info["email"],
-                    full_name=user_info["name"],
-                    cognito_sub=user_info["user_sub"]
+            if not user:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="User not found"
                 )
+        else:
+            # Cognito auth: get user info and sync with database
+            user_info = await auth_service.get_user_info(tokens["access_token"])
+
+            # Get or update user in database
+            user = user_service.get_user_by_cognito_sub(db, user_info["user_sub"])
+            if not user:
+                # User might exist with email but no cognito_sub
+                user = user_service.get_user_by_email(db, request.email)
+                if user:
+                    # Update user with cognito_sub
+                    user_update = UserUpdate(cognito_sub=user_info["user_sub"])
+                    user = user_service.update_user(db, user.id, user_update)
+                else:
+                    # Create new user record
+                    user = user_service.create_user_from_params(
+                        db=db,
+                        username=request.email,  # Use email as username
+                        email=user_info["email"],
+                        full_name=user_info["name"],
+                        cognito_sub=user_info["user_sub"]
+                    )
 
         if not user:
             raise HTTPException(

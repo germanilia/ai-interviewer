@@ -94,7 +94,8 @@ class ConfigService:
             # Get AWS region from environment or use default
             region_name = os.getenv("AWS_DEFAULT_REGION", "us-east-1")
 
-            # Create a Secrets Manager client
+            # Create a Secrets Manager client using EC2 instance role
+            # boto3 will automatically use the instance role if no explicit credentials are provided
             session = boto3.Session()
             client = session.client(
                 service_name="secretsmanager",
@@ -275,6 +276,10 @@ class ConfigService:
     def use_mock_cognito(self) -> bool:
         """Check if mock Cognito service should be used"""
         return os.getenv("USE_MOCK_COGNITO", "false").lower() == "true"
+
+    def use_local_auth(self) -> bool:
+        """Check if local authentication should be used instead of Cognito"""
+        return os.getenv("USE_LOCAL_AUTH", "false").lower() == "true"
 
 
 # Create a singleton instance

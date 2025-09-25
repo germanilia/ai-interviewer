@@ -67,13 +67,21 @@ class LLMClient(Generic[T]):
         # Get AWS credentials and region from config service
         aws_credentials = config_service.get_aws_credentials()
 
-        # Create boto3 client with credentials from config service
-        self.client = boto3.client(
-            "bedrock-runtime",
-            region_name=aws_credentials["region"],
-            aws_access_key_id=aws_credentials["access_key_id"],
-            aws_secret_access_key=aws_credentials["secret_access_key"]
-        )
+        # Create boto3 client - use EC2 instance role if no explicit credentials
+        if aws_credentials["access_key_id"] and aws_credentials["secret_access_key"]:
+            # Use explicit credentials
+            self.client = boto3.client(
+                "bedrock-runtime",
+                region_name=aws_credentials["region"],
+                aws_access_key_id=aws_credentials["access_key_id"],
+                aws_secret_access_key=aws_credentials["secret_access_key"]
+            )
+        else:
+            # Use EC2 instance role (default credential chain)
+            self.client = boto3.client(
+                "bedrock-runtime",
+                region_name=aws_credentials["region"]
+            )
 
         self.config = config or LLMConfig()
     

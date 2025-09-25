@@ -18,6 +18,8 @@ class SignUpResponse(BaseModel):
     message: str
     user_sub: str
     user_confirmed: bool
+    role: str
+    is_first_user: bool
 
 
 class ConfirmSignUpRequest(BaseModel):
@@ -100,3 +102,10 @@ class PasswordResetConfirmRequest(BaseModel):
 class MessageResponse(BaseModel):
     """Generic message response schema"""
     message: str
+
+
+class RegistrationStatusResponse(BaseModel):
+    """Response schema for registration status check"""
+    registration_allowed: bool
+    message: str
+    user_count: int

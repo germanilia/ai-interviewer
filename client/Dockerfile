@@ -1,8 +1,9 @@
-FROM node:16
+FROM node:18
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
+# Copy package.json
+COPY package.json ./
 
 RUN npm install
 

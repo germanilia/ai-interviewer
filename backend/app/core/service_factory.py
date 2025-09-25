@@ -8,8 +8,12 @@ logger = logging.getLogger(__name__)
 
 
 def get_cognito_service():
-    """Factory function to get appropriate Cognito service"""
-    if config_service.use_mock_cognito():
+    """Factory function to get appropriate authentication service"""
+    if config_service.use_local_auth():
+        logger.info("Using Local Authentication Service")
+        from app.services.local_auth_service import local_auth_service
+        return local_auth_service
+    elif config_service.use_mock_cognito():
         logger.info("Using Mock Cognito Service for testing")
         from app.services.mock_cognito_service import mock_cognito_service
         return mock_cognito_service
@@ -21,7 +25,11 @@ def get_cognito_service():
 
 def get_jwt_validator():
     """Factory function to get appropriate JWT validator"""
-    if config_service.use_mock_cognito():
+    if config_service.use_local_auth():
+        logger.info("Using Local JWT Validator")
+        from app.core.local_jwt_validator import local_jwt_validator
+        return local_jwt_validator
+    elif config_service.use_mock_cognito():
         logger.info("Using Mock JWT Validator for testing")
         from app.core.mock_jwt_utils import mock_jwt_validator
         return mock_jwt_validator

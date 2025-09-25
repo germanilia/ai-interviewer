@@ -14,6 +14,13 @@ class UserCreate(UserBase):
     """Schema for creating a new user."""
     role: UserRole = UserRole.USER
     cognito_sub: Optional[str] = None
+    password: Optional[str] = None  # For local authentication
+
+
+class UserCreateLocal(UserBase):
+    """Schema for creating a new user with local authentication."""
+    password: str
+    role: UserRole = UserRole.USER
 
 
 class UserUpdate(BaseModel):
@@ -24,6 +31,7 @@ class UserUpdate(BaseModel):
     is_active: Optional[bool] = None
     role: Optional[UserRole] = None
     cognito_sub: Optional[str] = None
+    password_hash: Optional[str] = None  # For internal use only
 
 
 class UserResponse(UserBase):

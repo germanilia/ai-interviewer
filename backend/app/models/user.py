@@ -23,7 +23,8 @@ class User(Base):
     full_name = Column(String, nullable=True)
     is_active = Column(Boolean, server_default=expression.true(), nullable=False)
     role = Column(Enum(UserRole), default=UserRole.USER, nullable=False)
-    cognito_sub = Column(String, unique=True, index=True, nullable=True)  # Cognito user ID
+    cognito_sub = Column(String, unique=True, index=True, nullable=True)  # Cognito user ID (legacy)
+    password_hash = Column(String, nullable=True)  # Local password hash for local authentication
 
     # Relationships
     created_questions = relationship("Question", back_populates="created_by")
